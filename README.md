@@ -45,11 +45,12 @@ The workload is Laravel's, not mine. This repository does not reinvent it.
 - Profiles: `steady` holds 50 rps for 5 minutes; `ramp` climbs from 1 to 2,000 rps over 20 minutes.
 - Results are read in non-overlapping 10-second windows: for ramp, the fullest window with zero HTTP failures; for steady, the fullest window, with percentiles computed from that window's samples.
 
-Three deviations from upstream, all deliberate and all in this repository's notes:
+Four deviations from upstream, all deliberate and all in this repository's notes:
 
 1. **k6 version.** Upstream ran k6 v2.3.0. These runs used k6 v1.4.0 on Windows. The metric format and the windowing rules are the same, but treat cross-machine comparisons with Laravel's published figures cautiously.
 2. **VU pool.** Upstream allocates 200 VUs and caps at 1,500. Windows Apache cannot hold 200 idle keep-alive sockets without exhausting its worker threads, so steady runs used `PREALLOC_VUS=20 MAX_VUS=200`. The VU pool does not change the offered request rate, only how many connections stay open.
-3. **Generator location.** Upstream runs k6 on a separate Linux instance in the same region. Here the generator ran on the same Windows box, and the FrankenPHP arms sat behind a WSL2 network boundary.
+3. **PHP version.** Laravel's published runs used PHP 8.5 on their Cloud runtime. These runs used PHP 8.6.0 everywhere: the phpup stack on Windows and the FrankenPHP build on Debian.
+4. **Generator location.** Upstream runs k6 on a separate Linux instance in the same region. Here the generator ran on the same Windows box, and the FrankenPHP arms sat behind a WSL2 network boundary.
 
 None of that affects the comparison that matters most: Trongate against Laravel on the same web server, same database, same machine, same load.
 
@@ -69,12 +70,12 @@ charts/                    the figures above, light and dark
 
 ## Prerequisites
 
-- **A PHP stack.** On Windows the easiest route is [phpup](https://phpup.org), which installs Apache, PHP, MariaDB and phpMyAdmin natively in one command. PHP 8.5 was used here.
+- **A PHP stack.** On Windows the easiest route is [phpup](https://phpup.org), which installs Apache, PHP, MariaDB and phpMyAdmin natively in one command. Every run here used PHP 8.6.0.
 - **Composer** for the Laravel PHP arm.
 - **k6** v1.4 or newer.
 - **Rust** (stable) for the Laravel Rust arm.
 - **Go 1.27+** for the Laravel Go arm.
-- **WSL2 with Debian**, plus the [FrankenPHP](https://frankenphp.dev) static binary, if you want the FrankenPHP arms. FrankenPHP 1.14.1 was used, which bundles PHP 8.6.
+- **WSL2 with Debian**, plus the [FrankenPHP](https://frankenphp.dev) static binary, if you want the FrankenPHP arms. FrankenPHP 1.14.1 was used, which bundles the same PHP 8.6.0, so the Apache and FrankenPHP arms ran the identical PHP build.
 
 ## 1. The database
 
