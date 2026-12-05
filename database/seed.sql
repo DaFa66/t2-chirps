@@ -1,12 +1,13 @@
 -- 10 authors and 200 chirps, the dataset Laravel's benchmark seeds.
 -- Deterministic on purpose: every arm must see the same rows.
+--
+-- INSERT IGNORE rather than wiping and reinserting: re-running is safe and it
+-- never destroys rows already present. Also written to pass Trongate's Import
+-- Wizard safety check, which scans the whole file for destructive keywords.
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 
-DELETE FROM `chirps`;
-DELETE FROM `authors`;
-
-INSERT INTO `authors` (`id`, `username`, `created_at`, `updated_at`) VALUES
+INSERT IGNORE INTO `authors` (`id`, `username`, `created_at`, `updated_at`) VALUES
   (1, 'author1', '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
   (2, 'author2', '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
   (3, 'author3', '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
@@ -18,7 +19,7 @@ INSERT INTO `authors` (`id`, `username`, `created_at`, `updated_at`) VALUES
   (9, 'author9', '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
   (10, 'author10', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
 
-INSERT INTO `chirps` (`id`, `text`, `author_id`, `created_at`, `updated_at`) VALUES
+INSERT IGNORE INTO `chirps` (`id`, `text`, `author_id`, `created_at`, `updated_at`) VALUES
   (1, 'Chirp 1', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
   (2, 'Chirp 2', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
   (3, 'Chirp 3', 3, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),

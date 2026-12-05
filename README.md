@@ -108,6 +108,16 @@ SELECT COUNT(*) FROM authors;   -- 10
 SELECT COUNT(*) FROM chirps;    -- 200
 ```
 
+### Why the SQL is not inside the module
+
+Trongate's Import Wizard scans `modules/<module>/*.sql` and, in dev mode only, redirects any request to that module to a prompt that runs whatever it finds. That is the right home for a module you distribute on its own. It is the wrong home here, for three reasons.
+
+1. The dataset is shared by five applications. Only one of them is Trongate, so the files belong where every reader will find them.
+2. The wizard fires on requests, not on install. A fresh clone served in dev mode would redirect `/api/v1/chirps` to the wizard until the files were imported, and a benchmark run against it would record the wizard's HTML instead of JSON.
+3. The wizard deletes each file after importing it, so a committed copy would immediately show as deleted in your working tree.
+
+If you do want the one-click flow, copy both files into `modules/chirps/` and open the module in dev mode. They are written to pass its safety check, which scans the whole file for a list of destructive keywords, comments included: there are none, and both files are safe to run more than once.
+
 Both Laravel apps ship their own migrations and seeders. Running those instead is fine and produces the same 10/200 dataset, but the Trongate arm needs `schema.sql` and `seed.sql` because the framework does not generate migrations.
 
 ## 2. Laravel Rust
