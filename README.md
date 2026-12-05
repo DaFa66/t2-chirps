@@ -25,11 +25,18 @@ Peak throughput, ramping offered load from 1 to 2,000 requests per second over 2
 
 | Application | Peak sustained |
 | --- | --- |
-| Trongate v2 on FrankenPHP | 2,000 rps (the generator's ceiling, never dropped a request) |
+| Trongate v2 on FrankenPHP, no sessions | 1,334 rps |
 | Laravel Rust | 1,227 rps |
 | Laravel Go | 858 rps |
+| Trongate v2 on FrankenPHP | 663 rps |
 | Laravel PHP on Octane | 360 rps |
-| Laravel PHP on mod_php | collapsed around 80 rps |
+| Laravel PHP on mod_php | collapsed around 82 rps |
+
+![Peak sustained throughput, best ten second window with zero failed requests](charts/peak.png)
+
+A figure of 2,000 rps has been quoted for Trongate in earlier write-ups. It came from `bench/peak.js`, a separate 90 second flat test against the no-session build, where Trongate held the generator's ceiling without dropping a request. It is a real result, but it is not this ramp and not directly comparable with the rows above, so it is not in the table. The ramp is the test every other arm ran.
+
+Sessions decide more than anything else at this end of the range. The same Trongate build with sessions on flattened at 663 and began refusing requests, because k6 never returns the session cookie and every request therefore created a session file. At 50 requests per second that cost 2.8 ms and went unnoticed. At 1,500 it was decisive.
 
 CPU per request is the column worth reading. It removes queueing, so it compares how much work each application actually does rather than how long it waited behind someone else.
 
@@ -62,6 +69,7 @@ database/seed.sql          10 authors, 200 chirps, deterministic
 trongate/modules/chirps/   the Trongate v2 module (controller and model)
 trongate/config/           the routes and an example database config
 bench/benchmark.js         k6 workload, derived from Laravel's with changes marked
+bench/peak.js              flat 2,000 rps for 90 seconds; the separate ceiling test
 bench/bench.py             runner and analyser: samples CPU/RSS, applies the window rules
 bench/README.md            how the harness works and how to read the results file
 bench/results.jsonl        every run made, good and bad, with field notes in bench/README.md

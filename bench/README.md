@@ -1,11 +1,14 @@
 # The harness
 
-Two files do the work.
+Three files do the work.
 
 - `benchmark.js` is the k6 workload, derived from Laravel's with two changes,
   both marked `// LOCAL` in the source: `BASE_URL` may carry a path prefix, and
   the VU pool is settable with `PREALLOC_VUS` and `MAX_VUS`. Defaults match
   upstream (200 and 1,500).
+- `peak.js` is the same workload with the ramp replaced by a flat 2,000
+  requests per second for 90 seconds. It produced the "held the generator's
+  ceiling" figure, and it is not comparable with a 20 minute ramp.
 - `bench.py` runs one profile against one arm, samples that arm's CPU and RSS
   once a second, then applies Laravel's own windowing rules to the k6 samples.
 
