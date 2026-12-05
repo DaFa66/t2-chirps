@@ -1,0 +1,13 @@
+<?php
+// Copy to config/database.php in your Trongate v2 application.
+// The benchmark used an empty root password because phpup installs MariaDB
+// that way locally. Use real credentials anywhere else.
+$databases = [
+    'default' => [
+        'host' => '127.0.0.1',
+        'port' => '3306',
+        'user' => 'root',
+        'password' => '',
+        'database' => 'chirper_t2'
+    ]
+];

@@ -1,0 +1,10 @@
+*.json.gz
+*.log
+.env
+.env.*
+!.env.example
+node_modules/
+target/
+.DS_Store
+Thumbs.db
+run-*.json
