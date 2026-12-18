@@ -70,6 +70,8 @@ Three findings from the write-up:
 
 Files for the rerun:
 
+- `raw/index.php` and `phalcon/index.php`: the two no-Trongate arms, G and F (see [Setting up the raw PHP and Phalcon arms](#setting-up-the-raw-php-and-phalcon-arms)).
+
 - `linux/results.jsonl`: the Linux rows from `bench.py` (steady, capacity and ramp), including the clean re-runs after the FrankenPHP session-file collapse.
 - `linux/squeeze.jsonl`: every rung of the flat-hold ladder (90 runs, clean and unclean).
 - `bench/quick.js`, `bench/quick_lean.js`, `bench/squeeze.js`: the flat-rate squeeze workloads. `squeeze.js` is the lean client (status and timeout checks, no body parsing) used for the ladder, with 25 preallocated VUs.
@@ -126,6 +128,34 @@ CPU per request is the column worth reading. It removes queueing, so it compares
 
 ![Trongate v2 across two web servers, with sessions on and off](charts/sessions.png)
 
+## Setting up the raw PHP and Phalcon arms
+
+The two ends of the comparison are single files, kept whole here. Each hard-codes the database connection from the benchmark (`127.0.0.1:3306`, database `chirper_t2`, user `root`, empty password) and answers the same two routes, `/api/v1/chirps` and `/api/v1/chirps/{id}`.
+
+- `raw/index.php` is arm G, the whole API in plain PHP with no framework. Copy it into a document root and send unknown paths to it (`FallbackResource /index.php` on Apache; `try_files $uri $uri/ @app` with `rewrite ^ /index.php last;` on nginx). Nothing else is needed.
+- `phalcon/index.php` is arm F, the same API as a Phalcon Micro app. It needs Phalcon 5.24.1 for PHP 8.6.
+
+Phalcon 5.24.1 was built from the PECL source on Debian 13:
+
+```sh
+wget https://pecl.php.net/get/phalcon-5.24.1.tgz
+tar xzf phalcon-5.24.1.tgz && cd phalcon-5.24.1
+phpize8.6
+./configure --with-php-config=/usr/bin/php-config8.6
+make -j4
+sudo mkdir -p /opt/phalcon && sudo cp modules/phalcon.so /opt/phalcon/
+```
+
+The extension was loaded by a separate FPM master rather than by the main pool, so the Trongate and Laravel arms never carried it. Copy the PHP 8.6 FPM ini, append one line to it, and start FPM with both the ini and its own pool file (`phalcon/fpm.conf.example`):
+
+```sh
+sudo cp /etc/php/8.6/fpm/php.ini /opt/phalcon/php.ini
+sudo sh -c 'echo "extension=/opt/phalcon/phalcon.so" >> /opt/phalcon/php.ini'
+sudo php-fpm8.6 --fpm-config /opt/phalcon/fpm.conf -c /opt/phalcon/php.ini
+```
+
+Then point a web server at that pool socket, keeping the same routing to `/index.php`: nginx `fastcgi_pass unix:/run/php/bench-phalcon.sock;`, Apache `SetHandler "proxy:unix:/run/php/bench-phalcon.sock|fcgi://localhost"`. Phalcon is a C extension and does not load under FrankenPHP, so it has no FrankenPHP row in either run.
+
 ## How the test works
 
 The workload is Laravel's, not mine. This repository does not reinvent it.
@@ -154,6 +184,9 @@ database/schema.sql        tables only, matching what the Laravel apps create
 database/seed.sql          10 authors, 200 chirps, deterministic
 trongate/modules/chirps/   the Trongate v2 module (controller and model)
 trongate/config/           the routes and an example database config
+raw/index.php              arm G: the whole API as one PHP file, no framework
+phalcon/index.php          arm F: the same API on Phalcon 5.24.1 Micro
+phalcon/fpm.conf.example   the separate FPM pool that loads the Phalcon extension
 bench/benchmark.js         k6 workload, derived from Laravel's with changes marked
 bench/peak.js              flat 2,000 rps for 90 seconds; the separate ceiling test
 bench/bench.py             runner and analyser: samples CPU/RSS, applies the window rules

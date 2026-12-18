@@ -1,0 +1,21 @@
+; Separate FPM master for the Phalcon arm:
+;   php-fpm8.6 --fpm-config fpm.conf -c php.ini
+; where php.ini is the PHP 8.6 FPM ini plus extension=/path/to/phalcon.so.
+; Kept apart from the main pool so only this arm loads the extension.
+[global]
+pid = /run/php/bench-phalcon-fpm.pid
+error_log = /home/simon/bench/logs/phalcon-fpm.log
+daemonize = yes
+
+[bench-phalcon]
+user = www-data
+group = www-data
+listen = /run/php/bench-phalcon.sock
+listen.owner = www-data
+listen.group = www-data
+listen.mode = 0660
+listen.backlog = 1024
+pm = static
+pm.max_children = 16
+pm.max_requests = 0
+clear_env = yes
