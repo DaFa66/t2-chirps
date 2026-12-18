@@ -540,16 +540,16 @@ sudo -u simon -H env K6=/usr/local/bin/k6 python3 bench.py --name a-ng \
   --pids "name:nginx|cmdline:pool bench-on"
 ```
 
-The `--pids` selectors are what the sampler and the capacity and squeeze tooling use: `name:apache2|cmdline:pool bench-on` sums every Apache process plus the FPM pool's children whose command line names the pool; FrankenPHP instances are matched by `cmdline:Caddyfile-8101`. Some batches run in the background and drop a `*.done` file when finished; `matrix_runs.sh` waits for `preload-ladder.done` and `ramp_after_capacity.sh` waits for `capacity.done`. The batches:
+The `--pids` selectors are what the sampler and the capacity and squeeze tooling use: `name:apache2|cmdline:pool bench-on` sums every Apache process plus the FPM pool's children whose command line names the pool; FrankenPHP instances are matched by `cmdline:Caddyfile-8101`. Some batches run in the background and drop a `*.done` file when finished; `matrix_runs.sh` waits for `preload-ladder.done` and `ramp_after_capacity.sh` waits for `capacity.done`. The batches, in the order they ran (real time; the laptop's clock ran 11 hours ahead until `systemd-timesyncd` was installed and fixed it just before the Laravel builds, so timestamps inside logs written earlier read 11 hours ahead):
 
-1. `matrix_runs.sh`: steady, 50 rps for five minutes, 20 cells (A to G on each server that supports them).
-2. `preload_runs.sh`: steady on C and C + preload across the three servers (3 preload cells).
-3. `laravel_runs.sh`: steady and then the 1 to 2,000 ramp on the five Laravel arms; `laravel_apache_steady2.sh` is a steady re-run of `laravel-php-apache` after its first run looked off.
+1. `preload_runs.sh`: steady on C and C + preload across the three servers (3 preload cells).
+2. `matrix_runs.sh`: steady, 50 rps for five minutes, 20 cells (A to G on each server that supports them). It waits for `preload-ladder.done`.
+3. `ladder_rerun.sh`: re-ran the three preload cells after the nginx ladder pool was renamed `ladng` (the `cmdline:pool bench-ladder` selector had been matching that pool's children too) and rebuilt the tail of `results.jsonl`.
 4. `capacity_runs.sh`: the `capacity` profile, 50 to 1,000 rps over ten minutes, on the 20 cells and the three preload cells. `analyse_cap.py` reads a trace and prints the per-window shape behind the "knee" numbers in the write-up.
-5. `ramp_after_capacity.sh`: the 1 to 2,000 ramp for A on the three servers.
-6. `redo_runs.sh`: the clean capacity re-runs for `a-fp` and `d-fp` and the clean ramp for `a-fp` (see above).
-7. `ladder3.py`: the squeeze ladder that produced `linux/squeeze.jsonl`.
-8. `squeeze3.sh` is an earlier, superseded partial pass with `ladder2.py`; its rows were the validation run for the ladder and are not in `linux/squeeze.jsonl`.
+5. `ramp_after_capacity.sh`: the 1 to 2,000 ramp for A on the three servers; it waits for `capacity.done`.
+6. `redo_runs.sh`: the clean capacity re-runs for `a-fp` and `d-fp` and the clean ramp for `a-fp` (see above), after the session directory was emptied.
+7. `laravel_setup.sh`, then `laravel_runs.sh`: build, migrate and seed the Laravel arms, then steady and the 1 to 2,000 ramp on each of the five. `laravel_apache_steady2.sh` is a steady re-run of `laravel-php-apache`.
+8. `ladder3.py`: the squeeze ladder that produced `linux/squeeze.jsonl`, run in more than one invocation (it resumes). `squeeze3.sh` is an earlier, superseded partial pass with `ladder2.py`; its rows were the validation run for the ladder and are not in `linux/squeeze.jsonl`.
 
 Every batch samples the package temperature every 15 seconds (`sensors | grep "Package id 0"`), written to `logs/*-temps.txt`. The flat-hold ladder also records the maximum temperature per rung.
 

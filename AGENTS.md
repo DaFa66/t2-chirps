@@ -97,9 +97,10 @@ Long form: README, "The Linux rerun: the box, the services and the run order", p
    Apache site `linux/host/apache/bench.conf`, nginx with `linux/host/nginx/nginx.conf`,
    FrankenPHP via `linux/host/run/start_frankenphp.sh`, Phalcon FPM master as in the
    README's Phalcon section.
-6. **Batches**, one at a time, never two on the box at once: `matrix_runs.sh` (steady),
-   `preload_runs.sh`, `laravel_runs.sh`, `capacity_runs.sh`, `ramp_after_capacity.sh`,
-   `redo_runs.sh`, then the ladder `ladder3.py` (or the k6 command in the README). The
+6. **Batches**, one at a time, never two on the box at once: `preload_runs.sh`,
+   `matrix_runs.sh` (steady), `ladder_rerun.sh`, `capacity_runs.sh`,
+   `ramp_after_capacity.sh`, `redo_runs.sh`, `laravel_setup.sh` then `laravel_runs.sh`,
+   and last the ladder `ladder3.py` (or the k6 command in the README). The
    scripts append to `/home/simon/bench/logs/*.jsonl`; `bench.py` itself appends to
    `bench/results.jsonl`, so run new work in a copy of `bench/` or move the file first.
    Delete `/dev/shm/bench-sessions/sess_*` with `find ... -delete` before each run.
