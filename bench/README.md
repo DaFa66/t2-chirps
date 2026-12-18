@@ -1,6 +1,6 @@
 # The harness
 
-Three files do the work.
+The harness files:
 
 - `benchmark.js` is the k6 workload, derived from Laravel's with two changes,
   both marked `// LOCAL` in the source: `BASE_URL` may carry a path prefix, and
@@ -11,9 +11,18 @@ Three files do the work.
   ceiling" figure, and it is not comparable with a 20 minute ramp.
 - `bench.py` runs one profile against one arm, samples that arm's CPU and RSS
   once a second, then applies Laravel's own windowing rules to the k6 samples.
+  Profiles are `steady`, `ramp` and `capacity` (50 to 1,000 rps over ten minutes,
+  analysed like the ramp to find the knee). On Linux it reads `/proc` for CPU
+  ticks and `VmRSS`; on Windows it uses the performance counters, and the `wsl:`
+  selector reads a distro's processes.
+- `quick.js`, `quick_lean.js` and `squeeze.js` are flat-rate squeeze workloads:
+  the same traffic mix, one offered rate for the whole run, no JSON trace, and
+  k6's own summary export as the measurement. `quick.js` still parses response
+  bodies; the other two only check status and timeouts, and `squeeze.js`
+  preallocates 25 VUs. That is the one used for the Linux ladder.
 
 ```sh
-python bench.py --name <label> --base http://host:port --profile steady|ramp \
+python bench.py --name <label> --base http://host:port --profile steady|ramp|capacity \
     --pids <process selector> [--script benchmark.js] [--prune]
 ```
 
@@ -21,20 +30,24 @@ python bench.py --name <label> --base http://host:port --profile steady|ramp \
 
 | Selector | Meaning |
 | --- | --- |
-| `name:httpd.exe` | a Windows image name |
-| `cmdline:bench-httpd.conf` | a Windows command line, to pick one of several servers |
+| `name:httpd.exe` | processes by executable name (Windows image name, or Linux `comm`) |
+| `cmdline:bench-httpd.conf` | a command-line substring, to pick one of several servers |
 | `wsl:Debian:frankenphp` | sum processes inside a WSL distro, by comm |
 | `parent:1234` | a process and its children |
 | `1234,5678` | explicit PIDs |
 
-Omit it and the run still completes, just with the CPU and memory columns at
-zero. A process that cannot be seen from Windows, such as anything inside WSL,
-needs the `wsl:` form.
+Join several selectors with `|` to sum their processes, for example
+`name:apache2|cmdline:pool bench-on` for one Apache instance and its FPM pool.
+Omit `--pids` and the run still completes, just with the CPU and memory columns
+at zero. A process that cannot be seen from Windows, such as anything inside
+WSL, needs the `wsl:` form.
 
 ## results.jsonl
 
-Every run ever made is kept here, including the bad ones. One JSON object per
-line.
+The Windows runs are in `results.jsonl`; the Linux runs (steady, capacity and
+ramp) are in `../linux/results.jsonl`, and the Linux flat-hold ladder is in
+`../linux/squeeze.jsonl`. Every run ever made is kept, including the bad ones.
+One JSON object per line.
 
 | Field | Meaning |
 | --- | --- |

@@ -4,11 +4,95 @@ A Trongate v2 implementation of the Chirper JSON API used in [Laravel's 2026 fra
 
 The short version: on identical hardware and identical data, Trongate v2 costs about a quarter of the CPU per request that Laravel's PHP does, and the web server you put in front of it matters more than the language you write in.
 
-![Median response time and CPU per request at 50 requests per second](charts/steady.png)
+This repository holds two runs of the benchmark. The first is the Windows desktop run described below (write-up: [What Trongate v2 actually costs](https://phpup.org/blog/laravel-rust-go-trongate-v2-benchmark)); its data is `bench/results.jsonl`. The second is a rerun on a wiped Debian 13 laptop (write-up: [The cost of abstraction](https://phpup.org/blog/trongate-v2-benchmark-on-linux)), with its data in `linux/` and its findings next.
 
-## Results
+## The Linux rerun (Debian 13)
+
+The same harness and the same two endpoints, on a dedicated laptop: a wiped Clevo with Debian 13, an Intel i7-3740QM (four cores, eight threads), 32 GB of RAM and a Crucial SSD. Apache 2.4 with PHP-FPM (not mod_php), nginx 1.26 with the same FPM pools, FrankenPHP 1.14.1 in classic mode; MariaDB 13.1.2, OPcache on with timestamp checks off, sixteen static FPM workers, no access logs, CPU governor pinned to performance. PHP 8.6.0 on every PHP arm, k6 1.4.0 on the same machine, otherwise idle.
+
+The comparison grew: Trongate v2 in five configurations (stock with sessions on, `session_start()` removed, the `STATELESS_ROUTES` switch with `chirps` listed, the same block listing nothing, and stripped to what the endpoint needs), plus an OPcache preload run, Phalcon 5.24.1 as a Micro app, and a raw PHP file with no framework, on every server each can run on. Phalcon is a C extension and does not load on FrankenPHP. Laravel's Rust and Go ports and its PHP app (Octane, plus copies on the Apache and nginx FPM pools) ran on the same box.
+
+Steady load, 50 requests per second for five minutes, one application at a time, zero failed requests on every row:
+
+| Application | Median | CPU per request | Peak RSS |
+| --- | --- | --- | --- |
+| Laravel Rust | 1.7 ms | 1.6 ms | 195 MB |
+| Raw PHP on FrankenPHP | 1.7 ms | 1.8 ms | 330 MB |
+| Laravel Go | 1.9 ms | 2.3 ms | 209 MB |
+| Trongate v2 on FrankenPHP | 1.9 ms | 2.7 ms | 664 MB |
+| Raw PHP on nginx + FPM | 1.5 ms | 4.2 ms | 587 MB |
+| Raw PHP on Apache + FPM | 1.5 ms | 4.4 ms | 594 MB |
+| Trongate v2 on nginx + FPM | 1.8 ms | 4.5 ms | 576 MB |
+| Phalcon Micro on nginx + FPM | 1.8 ms | 4.5 ms | 767 MB |
+| Trongate v2 on Apache + FPM | 1.8 ms | 4.6 ms | 584 MB |
+| Phalcon Micro on Apache + FPM | 1.9 ms | 4.6 ms | 774 MB |
+| Laravel PHP on Octane | 17.7 ms | 16.2 ms | 385 MB |
+| Laravel PHP on nginx + FPM | 21.3 ms | 23.2 ms | 826 MB |
+| Laravel PHP on Apache + FPM | 21.5 ms | 23.4 ms | 833 MB |
+
+Peak RSS is summed across worker processes; every FPM worker counts the shared OPcache in its own RSS, so the PHP rows overstate the memory the application itself uses and are not directly comparable with the single-process Rust and Go rows.
+
+![Median response time and CPU per request at 50 requests per second on the Linux box](charts/linux-steady.webp)
+
+What the framework costs, CPU milliseconds per request at 50 requests per second:
+
+| Build | Apache + FPM | nginx + FPM | FrankenPHP |
+| --- | --- | --- | --- |
+| Stock Trongate v2, sessions on | 4.63 | 4.47 | 2.65 |
+| Trongate v2 stripped to essentials | 4.49 | 4.43 | 1.94 |
+| Phalcon Micro | 4.63 | 4.53 | not available |
+| Raw PHP, no framework | 4.37 | 4.19 | 1.78 |
+
+The full eight-row matrix, including the session and `STATELESS_ROUTES` builds and the preload run, is in `linux/results.jsonl` and in the write-up. Stripping the framework out entirely saves about 0.3 ms per request on FPM and 0.9 ms on FrankenPHP; Phalcon's compiled extension is no cheaper than Trongate on this workload.
+
+Top end, the flat-hold squeeze. A 1 to 2,000 ramp first capped every fast arm at 1,975 to 1,977 rps, which turned out to be k6 writing a JSON trace at about 2 ms of CPU per request, not the applications. The ceiling was then measured with k6 exporting only its summary and holding one flat rate for 45 seconds per run. A rung is clean when every request succeeds and at most 0.1 percent of iterations are dropped; each arm's break was bracketed down in 125 rps steps. Laravel PHP had already stopped at about 210 rps in the 1 to 2,000 ramp and was not run in the squeeze, so that figure is a ramp result, not a comparable hold.
+
+| Application | Highest clean hold | Median | 95th |
+| --- | --- | --- | --- |
+| Raw PHP on nginx + FPM | 4,500 rps | 19.8 ms | 52.7 ms |
+| Raw PHP on FrankenPHP | 3,750 rps | 4.6 ms | 25.2 ms |
+| Laravel Rust | 3,750 rps | 2.0 ms | 23.7 ms |
+| Raw PHP on Apache + FPM | 3,750 rps | 1.5 ms | 8.4 ms |
+| Trongate v2 on nginx + FPM | 3,625 rps | 18.1 ms | 50.2 ms |
+| Phalcon Micro on nginx + FPM | 3,625 rps | 7.0 ms | 38.4 ms |
+| Trongate v2 on FrankenPHP | 3,250 rps | 13.3 ms | 33.1 ms |
+| Trongate v2 on Apache + FPM | 3,125 rps | 1.8 ms | 10.1 ms |
+| Phalcon Micro on Apache + FPM | 3,125 rps | 2.0 ms | 7.0 ms |
+| Laravel Go | 3,000 rps | 2.6 ms | 72.5 ms |
+
+![Highest clean 45 second hold per arm on the Linux box](charts/linux-peak.webp)
+
+Three findings from the write-up:
+
+- **The execution environment matters more than the framework.** The same Trongate code took 39.5 ms per request on Windows Apache with mod_php and 1.8 ms on Debian Apache with PHP-FPM. The machine, the operating system and the way Apache runs PHP all changed together, so that is an observed difference between two environments rather than proof that PHP-FPM alone accounts for it. It is the largest gap across either run.
+- **Trongate adds little to raw PHP.** On FPM the whole stock framework costs about 0.3 ms per request above a raw PHP file (4.47 against 4.19 on nginx, 4.63 against 4.37 on Apache), and 0.9 ms on FrankenPHP (2.65 against 1.78). In this workload it runs about a fifth of the CPU that Laravel PHP does on the same FPM pool (4.5 against 23.2 ms).
+- **Cheapest at 50 rps is not the most room at the top.** FrankenPHP had the lowest CPU cost per request for Trongate at 50 rps (2.65 ms), but nginx + FPM carried the highest sustained throughput (3,625 rps). The ordering is interesting rather than portable: the generator shares the four cores and this is one old laptop.
+
+Files for the rerun:
+
+- `linux/results.jsonl`: the Linux rows from `bench.py` (steady, capacity and ramp), including the clean re-runs after the FrankenPHP session-file collapse.
+- `linux/squeeze.jsonl`: every rung of the flat-hold ladder (90 runs, clean and unclean).
+- `bench/quick.js`, `bench/quick_lean.js`, `bench/squeeze.js`: the flat-rate squeeze workloads. `squeeze.js` is the lean client (status and timeout checks, no body parsing) used for the ladder, with 25 preallocated VUs.
+- `bench/bench.py` now reads CPU and RSS from `/proc` on Linux, accepts a `capacity` profile (50 to 1,000 rps over ten minutes), a `|`-separated list of `--pids` specs, and defaults to `benchmark.js`.
+
+A ladder rung, run from `bench/`:
+
+```sh
+k6 run -q --summary-export /tmp/summary.json \
+  -e BASE_URL=http://127.0.0.1:8105 -e RATE=4500 -e DURATION=45 squeeze.js
+```
+
+Raw k6 JSON traces from the Linux runs were 1 to 5 GB each and are not committed; the analysed rows above, the summary-export ladders and the harness are.
+
+## The Windows desktop run
+
+The first run, on a day-to-day Windows desktop with other processes alive and the FrankenPHP arms in WSL2.
+
+### Results
 
 Steady load, 50 requests per second for five minutes, one application at a time.
+
+![Median response time and CPU per request at 50 requests per second](charts/steady.png)
 
 | Application | p50 | p95 | CPU per request | Peak RSS |
 | --- | --- | --- | --- | --- |
@@ -61,6 +145,8 @@ Four deviations from upstream, all deliberate and all in this repository's notes
 
 None of that affects the comparison that matters most: Trongate against Laravel on the same web server, same database, same machine, same load.
 
+The Linux rerun kept the same rules. Its deviations: k6 ran natively on the same box (no WSL2), the steady and capacity runs used `benchmark.js` with a small preallocated pool, and the top end used the flat-hold squeeze rather than a ramp (see the rerun section).
+
 ## Repository layout
 
 ```
@@ -72,7 +158,12 @@ bench/benchmark.js         k6 workload, derived from Laravel's with changes mark
 bench/peak.js              flat 2,000 rps for 90 seconds; the separate ceiling test
 bench/bench.py             runner and analyser: samples CPU/RSS, applies the window rules
 bench/README.md            how the harness works and how to read the results file
-bench/results.jsonl        every run made, good and bad, with field notes in bench/README.md
+bench/results.jsonl        the Windows runs, good and bad, with field notes in bench/README.md
+bench/quick.js             flat-rate squeeze workload (earlier client, still parses bodies)
+bench/quick_lean.js        flat-rate squeeze workload, status and timeout checks only
+bench/squeeze.js           the squeeze workload used for the Linux ladder (same as quick_lean)
+linux/results.jsonl        the Linux runs from bench.py: steady, capacity and ramp
+linux/squeeze.jsonl        every rung of the Linux flat-hold ladder, clean and unclean
 charts/                    the figures above, light and dark
 ```
 
@@ -313,12 +404,20 @@ Each run writes one JSON object to `bench/results.jsonl` and prints the same obj
 
 ## 9. Honest limits
 
-- **One machine.** Everything ran on a shared Windows desktop with other processes alive. A dedicated Linux box would move every row.
-- **Different generators.** The FrankenPHP arms ran in WSL2 behind a virtual network, while the Windows arms did not. That penalises Trongate on FrankenPHP, not the reverse.
+- **One machine (Windows run).** Everything ran on a shared Windows desktop with other processes alive. A dedicated Linux box would move every row.
+- **Different generators (Windows run).** The FrankenPHP arms ran in WSL2 behind a virtual network, while the Windows arms did not. That penalises Trongate on FrankenPHP, not the reverse.
 - **Two k6 versions.** Upstream used k6 v2.3.0; these runs used v1.4.0.
 - **Apache is the floor, not PHP.** The mod_php numbers measure Windows Apache's thread-per-connection model as much as they measure PHP. Apache ran out of worker threads during the ramp and returned errors, which is why that row shows a collapse rather than a peak.
 - **Sessions are worst case.** The load generator does not return the session cookie, so every request during the Apache session-on runs created a new session file. A real browser reuses one session. The session cost measured here is an upper bound.
 - **The Laravel PHP on mod_php row is mine, not Laravel's.** They publish Octane. Running their code on mod_php is the only way to compare the two frameworks on one web server, and it is labelled that way throughout.
+
+The Linux rerun has its own limits:
+
+- **One laptop.** The generator shared the same four cores with the application and took a third to half of the machine at the top rung. The squeeze shows where this laptop runs out, not where each arm does.
+- **The squeeze is bracketed, not exact.** Each ceiling was narrowed in 125 rps steps from 45 second runs with zero failed requests and at most 0.1 percent dropped iterations.
+- **Heat.** Package temperature reached 103 C against a 105 C limit during the Laravel PHP ramp cells (ten of 476 samples at or above 100 C); those rows were measured while the CPU throttled.
+- **Keep-alive in the client.** An early squeeze pass with 600 preallocated VUs made all three Apache arms time out about 2 percent of requests at five seconds, because most VUs sat idle on sockets Apache had closed (KeepAliveTimeout 5). The Apache rungs were re-run with a pool of 25.
+- **A remote generator did not help.** Moving k6 to another machine on the same LAN gave a 8.7 ms median at 200 rps and about one percent packet retransmits, and topped out lower, so the squeeze stayed on the box.
 
 ## Licence and credits
 
@@ -327,4 +426,4 @@ MIT, see `LICENSE`.
 - The benchmark design, the k6 workload and the Laravel applications belong to Laravel and are used under their MIT licence: [laravel/laravel-framework-benchmarking-2026](https://github.com/laravel/laravel-framework-benchmarking-2026).
 - Laravel Rust: [laravel/rust](https://github.com/laravel/rust). Laravel Go: [laravel/go](https://github.com/laravel/go).
 - Trongate: [trongateframework.com](https://trongateframework.com), with the module in this repository written by Simon Field.
-- The harness, the analysis and the numbers were produced with [phpup](https://phpup.org) on Windows and FrankenPHP on Debian.
+- The harness, the analysis and the numbers were produced with [phpup](https://phpup.org) on Windows, and with phpup's Linux stack plus FrankenPHP on Debian 13.

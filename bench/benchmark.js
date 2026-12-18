@@ -17,6 +17,7 @@
 //   k6 run -e BASE_URL=https://your-app.example -e PROFILE=ramp   --out json=ramp.json.gz benchmark.js
 //   k6 run -e BASE_URL=https://your-app.example -e PROFILE=steady --out json=steady.json.gz benchmark.js
 //   k6 run -e BASE_URL=http://localhost/ -e PROFILE=steady -e PREALLOC_VUS=20 -e MAX_VUS=200 benchmark.js
+//   k6 run -e BASE_URL=https://your-app.example -e PROFILE=capacity --out json=capacity.json.gz benchmark.js
 
 import http from 'k6/http';
 import { check } from 'k6';
@@ -41,10 +42,12 @@ if (!base || !/^https?:\/\/[^/?#@]+(\/[^?#]*)?$/.test(base)) {
 const profiles = {
   ramp: { startRps: 1, endRps: 2000, duration: '20m' },
   steady: { startRps: 50, endRps: 50, duration: '5m' },
+  // LOCAL: saturation ramp inside the expected region (finds the knee, not the queue).
+  capacity: { startRps: 50, endRps: 1000, duration: '10m' },
 };
 const profile = __ENV.PROFILE;
-if (profile !== 'ramp' && profile !== 'steady') {
-  throw new Error('Set PROFILE to ramp or steady');
+if (!(profile in profiles)) {
+  throw new Error('Set PROFILE to ramp, steady or capacity');
 }
 const { startRps, endRps, duration } = profiles[profile];
 const timeout = '5s';

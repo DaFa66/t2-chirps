@@ -6,6 +6,8 @@ and working set once a second, then applies the blog's own analysis rules:
   - bucket http_req_duration samples into 10-second windows from run start
   - ramp  : pick the full window with the most successful requests and zero
             HTTP failures; throughput = successes / 10
+  - capacity: same rule as ramp, for the saturation profile (50 to 1000 rps
+            over 10 minutes) that finds the knee rather than the queue
   - steady: pick the full window with the most successful requests; percentiles
             from that window's durations, interpolate at (n-1)*p/100
 
@@ -27,7 +29,6 @@ from array import array
 
 K6 = os.environ.get("K6", "k6")  # set K6 to an absolute path if k6 is not on PATH
 HERE = os.path.dirname(os.path.abspath(__file__))
-
 
 def wsl_stats(spec):
     """CPU seconds and RSS for processes inside a WSL distro.
@@ -210,7 +211,7 @@ def analyse(json_path, profile):
     full = sorted(w for w, d in wins.items() if len(d[0]) > 0)
     if len(full) > 1:
         full = full[:-1]          # drop the partial trailing window
-    if profile == "ramp":
+    if profile in ("ramp", "capacity"):
         cands = [w for w in full if wins[w][2] == 0] or full
         best = max(cands, key=lambda w: wins[w][1])
     else:
@@ -235,28 +236,31 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--base", required=True)
-    ap.add_argument("--profile", required=True, choices=["steady", "ramp"])
-    ap.add_argument("--script", default=os.path.join(HERE, "k6-local.js"))
+    ap.add_argument("--profile", required=True, choices=["steady", "ramp", "capacity"])
+    ap.add_argument("--script", default=os.path.join(HERE, "benchmark.js"))
     ap.add_argument("--pids", default="", help="comma separated PIDs, or 'parent:NNN'")
     ap.add_argument("--tag", default="")
     ap.add_argument("--prune", action="store_true", help="delete the k6 trace after analysis")
     args = ap.parse_args()
 
-    if args.pids.startswith("parent:"):
-        parent = int(args.pids.split(":")[1])
-        pids_fn = lambda: [parent] + children_of(parent)
-    elif args.pids.startswith("name:"):
-        image = args.pids.split(":", 1)[1]
-        pids_fn = lambda: by_image(image)
-    elif args.pids.startswith("wsl:"):
-        pids = [args.pids]
-        pids_fn = lambda: pids
-    elif args.pids.startswith("cmdline:"):
-        needle = args.pids.split(":", 1)[1]
-        pids_fn = lambda: by_cmdline(needle)
-    else:
-        fixed = [int(x) for x in args.pids.split(",") if x.strip()]
-        pids_fn = lambda: fixed
+    def _one(spec):
+        if spec.startswith("parent:"):
+            parent = int(spec.split(":")[1])
+            return lambda: [parent] + children_of(parent)
+        if spec.startswith("name:"):
+            image = spec.split(":", 1)[1]
+            return lambda: by_image(image)
+        if spec.startswith("wsl:"):
+            return lambda: [spec]
+        if spec.startswith("cmdline:"):
+            needle = spec.split(":", 1)[1]
+            return lambda: by_cmdline(needle)
+        fixed = [int(x) for x in spec.split(",") if x.strip()]
+        return lambda: fixed
+
+    parts = [p for p in args.pids.split("|") if p.strip()]
+    fns = [_one(p) for p in parts] or [lambda: []]
+    pids_fn = lambda: sorted(set(sum((fn() for fn in fns), [])))
 
     # warm up so opcache / connection pools are hot before measuring
     import urllib.request
@@ -309,6 +313,71 @@ def main():
     print(json.dumps(res))
     with open(os.path.join(HERE, "results.jsonl"), "a") as fh:
         fh.write(json.dumps(res) + "\n")
+
+
+LINUX = sys.platform.startswith("linux")
+_CLK = os.sysconf("SC_CLK_TCK") if LINUX else 100
+
+if LINUX:
+    def _stat(pid):
+        with open(f"/proc/{pid}/stat") as fh:
+            f = fh.read()
+        rest = f[f.rfind(")") + 2:].split()
+        return int(rest[1]), int(rest[11]), int(rest[12])  # ppid, utime, stime
+
+    def proc_stats(pids):
+        ticks = rss_kb = 0
+        for pid in sorted(set(int(p) for p in pids)):
+            try:
+                _, ut, st = _stat(pid)
+                ticks += ut + st
+                with open(f"/proc/{pid}/status") as fh:
+                    for ln in fh:
+                        if ln.startswith("VmRSS:"):
+                            rss_kb += int(ln.split()[1])
+                            break
+            except (OSError, ValueError, IndexError):
+                continue
+        return ticks / _CLK, rss_kb / 1024.0
+
+    def children_of(parent):
+        parent = int(parent)
+        out = []
+        for d in os.listdir("/proc"):
+            if d.isdigit():
+                try:
+                    if _stat(d)[0] == parent:
+                        out.append(int(d))
+                except (OSError, ValueError, IndexError):
+                    pass
+        return out
+
+    def by_image(image):
+        out = []
+        for d in os.listdir("/proc"):
+            if d.isdigit():
+                try:
+                    with open(f"/proc/{d}/comm") as fh:
+                        if fh.read().strip() == image:
+                            out.append(int(d))
+                except OSError:
+                    pass
+        return out
+
+    def by_cmdline(needle):
+        roots = []
+        for d in os.listdir("/proc"):
+            if d.isdigit():
+                try:
+                    with open(f"/proc/{d}/cmdline", "rb") as fh:
+                        c = fh.read().replace(b"\0", b" ").decode(errors="ignore")
+                    if needle in c:
+                        roots.append(int(d))
+                except OSError:
+                    pass
+        kids = [k for r in roots for k in children_of(r)]
+        return sorted(set(roots + kids))
+
 
 
 if __name__ == "__main__":
