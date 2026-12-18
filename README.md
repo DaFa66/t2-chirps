@@ -70,7 +70,7 @@ Three findings from the write-up:
 
 Files for the rerun:
 
-- `raw/index.php` and `phalcon/index.php`: the two no-Trongate arms, G and F (see [Setting up the raw PHP and Phalcon arms](#setting-up-the-raw-php-and-phalcon-arms)).
+- `rawPHP/index.php` and `phalcon/index.php`: the two no-Trongate arms, G and F (see [Setting up the raw PHP and Phalcon arms](#setting-up-the-raw-php-and-phalcon-arms)).
 
 - `linux/results.jsonl`: the Linux rows from `bench.py` (steady, capacity and ramp), including the clean re-runs after the FrankenPHP session-file collapse.
 - `linux/squeeze.jsonl`: every rung of the flat-hold ladder (90 runs, clean and unclean).
@@ -132,7 +132,7 @@ CPU per request is the column worth reading. It removes queueing, so it compares
 
 The two ends of the comparison are single files, kept whole here. Each hard-codes the database connection from the benchmark (`127.0.0.1:3306`, database `chirper_t2`, user `root`, empty password) and answers the same two routes, `/api/v1/chirps` and `/api/v1/chirps/{id}`.
 
-- `raw/index.php` is arm G, the whole API in plain PHP with no framework. Copy it into a document root and send unknown paths to it (`FallbackResource /index.php` on Apache; `try_files $uri $uri/ @app` with `rewrite ^ /index.php last;` on nginx). Nothing else is needed.
+- `rawPHP/index.php` is arm G, the whole API in plain PHP with no framework. Copy it into a document root and send unknown paths to it (`FallbackResource /index.php` on Apache; `try_files $uri $uri/ @app` with `rewrite ^ /index.php last;` on nginx). Nothing else is needed.
 - `phalcon/index.php` is arm F, the same API as a Phalcon Micro app. It needs Phalcon 5.24.1 for PHP 8.6.
 
 Phalcon 5.24.1 was built from the PECL source on Debian 13:
@@ -184,7 +184,7 @@ database/schema.sql        tables only, matching what the Laravel apps create
 database/seed.sql          10 authors, 200 chirps, deterministic
 trongate/modules/chirps/   the Trongate v2 module (controller and model)
 trongate/config/           the routes and an example database config
-raw/index.php              arm G: the whole API as one PHP file, no framework
+rawPHP/index.php           arm G: the whole API as one PHP file, no framework
 phalcon/index.php          arm F: the same API on Phalcon 5.24.1 Micro
 phalcon/fpm.conf.example   the separate FPM pool that loads the Phalcon extension
 bench/benchmark.js         k6 workload, derived from Laravel's with changes marked
@@ -397,7 +397,63 @@ if (!defined('TG_NO_SESSION')) { session_start(); }
 
 That is a measurement hack, not a recommendation. Editing framework files is not how you should run a real application, and any endpoint that uses CSRF tokens, flash data or logins needs the session. It is here so the numbers can be reproduced, nothing more.
 
-## 8. Running a benchmark
+## 8. Trongate v2 on nginx with PHP-FPM
+
+The same application as section 6, served by nginx and a static PHP-FPM pool. This is the setup that carried the highest sustained throughput in the Linux rerun (3,625 rps for Trongate, 4,500 for raw PHP).
+
+Prepare the application as in section 6, then add a server block:
+
+```nginx
+server {
+    listen 8200;
+    root /path/to/t2-chirps/public;
+    index index.php;
+
+    location / { try_files $uri $uri/ @app; }
+    location @app { rewrite ^ /index.php last; }
+
+    location ~ \.php$ {
+        include /etc/nginx/fastcgi_params;
+        fastcgi_param HTTP_HOST $http_host;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/bench-on.sock;
+        fastcgi_keep_conn on;
+    }
+}
+```
+
+The surrounding `http` block in the rerun used `worker_processes 4`, `worker_connections 2048`, `sendfile on`, `keepalive_timeout 5`, `access_log off` and `server_tokens off`.
+
+The explicit `fastcgi_param HTTP_HOST $http_host;` line matters here. Debian's stock `fastcgi_params` sets `HTTP_HOST` to `$host`, which drops the port, and the raw PHP and Phalcon apps build their pagination links from `$_SERVER['HTTP_HOST']`. Including `fastcgi_params` first and then overriding `HTTP_HOST` keeps the port in those links.
+
+The pool behind `fastcgi_pass` (in `/etc/php/8.6/fpm/pool.d/bench.conf`) is static with sixteen workers, OPcache on and timestamp checks off:
+
+```ini
+[bench-on]
+user = www-data
+group = www-data
+listen = /run/php/bench-on.sock
+listen.owner = www-data
+listen.group = www-data
+listen.mode = 0660
+listen.backlog = 1024
+pm = static
+pm.max_children = 16
+pm.max_requests = 0
+clear_env = yes
+php_admin_value[opcache.validate_timestamps] = 0
+php_admin_value[opcache.jit] = disable
+php_admin_value[zend.assertions] = -1
+php_admin_value[expose_php] = Off
+```
+
+The main FPM ini was PHP 8.6's stock file with OPcache enabled (`opcache.enable=1`, `opcache.memory_consumption=256`, `opcache.interned_strings_buffer=16`, `opcache.max_accelerated_files=20000`). Reload `php8.6-fpm` after adding the pool, set `BASE_URL` in `config/config.php` to `http://127.0.0.1:8200/` (trailing slash included) and check:
+
+```sh
+curl -s http://127.0.0.1:8200/api/v1/chirps | head -c 200
+```
+
+## 9. Running a benchmark
 
 Start the arm you want to measure, then run one profile at a time. Never run two arms at once: they will compete for the machine and the numbers become meaningless.
 
@@ -435,7 +491,7 @@ Each run writes one JSON object to `bench/results.jsonl` and prints the same obj
 - `rss_max_mb` is the peak working set of the sampled processes. For a FrankenPHP process this includes shared memory, so it overstates private memory.
 - `cpu_mean_pct` can come out slightly negative on a saturated machine. That is a sampler artefact when a process sample times out, not a negative measurement.
 
-## 9. Honest limits
+## 10. Honest limits
 
 - **One machine (Windows run).** Everything ran on a shared Windows desktop with other processes alive. A dedicated Linux box would move every row.
 - **Different generators (Windows run).** The FrankenPHP arms ran in WSL2 behind a virtual network, while the Windows arms did not. That penalises Trongate on FrankenPHP, not the reverse.
