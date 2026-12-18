@@ -1,0 +1,12 @@
+{
+    admin off
+    auto_https off
+    frankenphp {
+        num_threads 16
+    }
+}
+
+:8103 {
+    root * /home/simon/bench/c-fp/public
+    php_server
+}

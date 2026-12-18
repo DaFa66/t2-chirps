@@ -34,16 +34,20 @@ Peak RSS is summed across worker processes; every FPM worker counts the shared O
 
 ![Median response time and CPU per request at 50 requests per second on the Linux box](charts/linux-steady.webp)
 
-What the framework costs, CPU milliseconds per request at 50 requests per second:
+What the framework costs, CPU milliseconds per request at 50 requests per second (median response time was 1.5 to 1.9 ms on every row and nothing failed):
 
 | Build | Apache + FPM | nginx + FPM | FrankenPHP |
 | --- | --- | --- | --- |
-| Stock Trongate v2, sessions on | 4.63 | 4.47 | 2.65 |
-| Trongate v2 stripped to essentials | 4.49 | 4.43 | 1.94 |
-| Phalcon Micro | 4.63 | 4.53 | not available |
-| Raw PHP, no framework | 4.37 | 4.19 | 1.78 |
+| A. Stock Trongate v2, sessions on | 4.63 | 4.47 | 2.65 |
+| B. `session_start()` removed | 4.51 | 4.39 | 2.40 |
+| C. `STATELESS_ROUTES` with `chirps` listed | 4.49 | 4.39 | 2.40 |
+| D. the same guard, nothing listed | 4.61 | 4.47 | 2.61 |
+| E. stripped to essentials | 4.49 | 4.43 | 1.94 |
+| F. Phalcon Micro | 4.63 | 4.53 | not available |
+| G. Raw PHP, no framework | 4.37 | 4.19 | 1.78 |
+| C + OPcache preload | 4.51 | 4.39 | 2.14 |
 
-The full eight-row matrix, including the session and `STATELESS_ROUTES` builds and the preload run, is in `linux/results.jsonl` and in the write-up. Stripping the framework out entirely saves about 0.3 ms per request on FPM and 0.9 ms on FrankenPHP; Phalcon's compiled extension is no cheaper than Trongate on this workload.
+Stock Trongate v2 (A) costs about 0.3 ms per request more than raw PHP (G) on FPM and 0.9 ms more on FrankenPHP; the stripped build (E) is closer still. Phalcon's compiled extension is no cheaper than Trongate on this workload. The preload rung's 2.14 ms against C's 2.40 ms on FrankenPHP is the largest single step in the table and still small. The rows are in `linux/results.jsonl` under their arm names (`a-ap`, `b-ng`, `c-lad-fp` and so on); [the run order](#the-run-order-and-the-commands) explains the names.
 
 Top end, the flat-hold squeeze. A 1 to 2,000 ramp first capped every fast arm at 1,975 to 1,977 rps, which turned out to be k6 writing a JSON trace at about 2 ms of CPU per request, not the applications. The ceiling was then measured with k6 exporting only its summary and holding one flat rate for 45 seconds per run. A rung is clean when every request succeeds and at most 0.1 percent of iterations are dropped; each arm's break was bracketed down in 125 rps steps. Laravel PHP had already stopped at about 210 rps in the 1 to 2,000 ramp and was not run in the squeeze, so that figure is a ramp result, not a comparable hold.
 
@@ -71,6 +75,7 @@ Three findings from the write-up:
 Files for the rerun:
 
 - `rawPHP/index.php` and `phalcon/index.php`: the two no-Trongate arms, G and F (see [Setting up the raw PHP and Phalcon arms](#setting-up-the-raw-php-and-phalcon-arms)).
+- `linux/host/`: every config file and batch script the rig used: Apache vhosts, the nginx config, Caddyfiles, FPM pools, php.ini extras, preload scripts, the batch scripts and the squeeze ladder.
 
 - `linux/results.jsonl`: the Linux rows from `bench.py` (steady, capacity and ramp), including the clean re-runs after the FrankenPHP session-file collapse.
 - `linux/squeeze.jsonl`: every rung of the flat-hold ladder (90 runs, clean and unclean).
@@ -175,7 +180,7 @@ Four deviations from upstream, all deliberate and all in this repository's notes
 
 None of that affects the comparison that matters most: Trongate against Laravel on the same web server, same database, same machine, same load.
 
-The Linux rerun kept the same rules. Its deviations: k6 ran natively on the same box (no WSL2), the steady and capacity runs used `benchmark.js` with a small preallocated pool, and the top end used the flat-hold squeeze rather than a ramp (see the rerun section).
+The Linux rerun kept the same rules. Its deviations: k6 ran natively on the same box (no WSL2); the steady, capacity and ramp runs used `benchmark.js` with its default VU pool (200 preallocated, 1,500 max) and a JSON trace; and the top end used the flat-hold squeeze (`squeeze.js`, 25 preallocated VUs, no trace) instead of a ramp. The full rig is in [The Linux rerun: the box, the services and the run order](#the-linux-rerun-the-box-the-services-and-the-run-order).
 
 ## Repository layout
 
@@ -197,17 +202,20 @@ bench/quick_lean.js        flat-rate squeeze workload, status and timeout checks
 bench/squeeze.js           the squeeze workload used for the Linux ladder (same as quick_lean)
 linux/results.jsonl        the Linux runs from bench.py: steady, capacity and ramp
 linux/squeeze.jsonl        every rung of the Linux flat-hold ladder, clean and unclean
+linux/host/                the Linux rig's configs, preload scripts and batch scripts
 charts/                    the figures above, light and dark
+AGENTS.md                  short orientation for an AI assistant working in this repo
 ```
 
 ## Prerequisites
 
-- **A PHP stack.** On Windows the easiest route is [phpup](https://phpup.org), which installs Apache, PHP, MariaDB and phpMyAdmin natively in one command. Every run here used PHP 8.6.0.
+- **A PHP stack.** On Windows the easiest route is [phpup](https://phpup.org), which installs Apache, PHP, MariaDB and phpMyAdmin natively in one command. The Linux rerun used phpup's Linux stack on Debian 13: PHP 8.6.0 (deb.sury.org), MariaDB 13.1.2 (deb.mariadb.org), Apache 2.4.72 with PHP-FPM in place of mod_php, and phpMyAdmin; nginx 1.26.3 came from Debian. Every run here used PHP 8.6.0.
 - **Composer** for the Laravel PHP arm.
 - **k6** v1.4 or newer.
 - **Rust** (stable) for the Laravel Rust arm.
 - **Go 1.27+** for the Laravel Go arm.
-- **WSL2 with Debian**, plus the [FrankenPHP](https://frankenphp.dev) static binary, if you want the FrankenPHP arms. FrankenPHP 1.14.1 was used, which bundles the same PHP 8.6.0, so the Apache and FrankenPHP arms ran the identical PHP build.
+- **[FrankenPHP](https://frankenphp.dev) 1.14.1** static binary (bundles the same PHP 8.6.0, so the PHP arms all ran the identical PHP build). On Windows it ran inside WSL2 with Debian; on Linux it ran natively. See [The Linux rerun: the box, the services and the run order](#the-linux-rerun-the-box-the-services-and-the-run-order) for the exact rig.
+- **For the Linux rerun:** Debian 13, `php8.6-dev` (for `phpize`), `lm-sensors`, the Rust 1.99.1 and Go 1.27 toolchains the Laravel arms were built with, and k6 v1.4.0.
 
 ## 1. The database
 
@@ -452,6 +460,104 @@ The main FPM ini was PHP 8.6's stock file with OPcache enabled (`opcache.enable=
 ```sh
 curl -s http://127.0.0.1:8200/api/v1/chirps | head -c 200
 ```
+
+## The Linux rerun: the box, the services and the run order
+
+This section is what the Debian 13 rerun actually used, in enough detail to build it again or rebuild it with an AI assistant. The files are in `linux/host/`; paths inside them assume the rig's working directory, `/home/simon/bench`. Change the paths and ports if you rebuild elsewhere.
+
+### Base system and packages
+
+- Debian 13 (trixie), kernel 6.12.122. A wiped laptop with nothing else running on it.
+- Intel i7-3740QM, four cores and eight threads, 2.7 GHz base and 3.7 GHz max; 32 GB of RAM; 63 GB SSD.
+- CPU governor pinned to `performance` for the whole run. Swap was on (an 8 GB swapfile and 16 GB zram) and saw no real use.
+- phpup's Linux stack wrote `/etc/apt/sources.list.d/phpup-php.list` (deb.sury.org, trixie) and `phpup-mariadb.list` (deb.mariadb.org 13.1), which is where PHP 8.6.0, MariaDB 13.1.2, Apache 2.4.72 and phpMyAdmin 5.2.3 came from. nginx 1.26.3 came from Debian 13 itself.
+- FrankenPHP 1.14.1 (static binary; PHP 8.6.0 and Caddy 2.11.9 inside) at `/home/simon/bench/bin/frankenphp`; k6 v1.4.0 at `/usr/local/bin/k6`.
+- Rust 1.99.1 (via rustup) and Go 1.27 for the two compiled Laravel arms; `php8.6-dev` for `phpize`; `lm-sensors` for the package temperature. `linux/host/run/laravel_setup.sh` shows the toolchain installs and builds.
+- MariaDB was stock: InnoDB buffer pool at the default 128 MB, `max_connections` 151, no tuning. The four databases are created as in [1. The database](#1-the-database). `root` has an empty password and only a `localhost` account; the applications' `root@127.0.0.1` connections match it through MariaDB's host resolution.
+
+### The arms and their ports
+
+| Arm | Build | Apache + FPM | nginx + FPM | FrankenPHP |
+| --- | --- | --- | --- | --- |
+| A | Trongate v2, sessions on | 8080, pool `bench-on` | 8200, pool `bench-on` | 8101 |
+| B | `session_start()` removed | 8081, pool `bench-off` | 8210, pool `bench-off` | 8102 |
+| C | `STATELESS_ROUTES` = `['chirps']` | 8082, pool `bench-off` | 8202, pool `bench-off` | 8103 |
+| D | `STATELESS_ROUTES` = `[]` | 8083, pool `bench-on` | 8211, pool `bench-on` | 8104 |
+| E | stripped to essentials | 8084, pool `bench-off` | 8204, pool `bench-off` | 8105 |
+| F | Phalcon Micro | 8086, pool `bench-phalcon` | 8206, pool `bench-phalcon` | none |
+| G | raw PHP | 8085, pool `bench-off` | 8205, pool `bench-off` | 8106 |
+| C + preload | C with `opcache.preload` | 8090, pool `bench-ladder` | 8220, pool `ladng` | 8110 |
+
+Each arm has its own directory (`/home/simon/bench/a-ap`, `a-ng`, `a-fp`, `c-lad-ng` ...) holding a full application tree, and its `config/config.php` has `BASE_URL` set to that arm's own `http://127.0.0.1:<port>/`.
+
+Laravel ran on its own ports: Rust on 8000 (`./target/release/chirper-laravel-rust serve --host 0.0.0.0 --port 8000`), Go on 8001 (`PORT=8001 ./app`), Laravel PHP on Octane/FrankenPHP on 8002 (`php artisan octane:start --server=frankenphp --host=0.0.0.0 --port=8002 --workers=4`), and the same Laravel PHP application served by Apache on 8087 and nginx on 8207 through the `bench-on` pool. Those last two are the Linux counterpart of section 5, with PHP-FPM in place of mod_php.
+
+### How the Trongate builds differ
+
+A is the module in this repo, unchanged. B removes the `session_start()` line from `engine/ignition.php`. C puts a guarded policy at that point:
+
+```php
+$sessions_off = defined('STATELESS_ROUTES') && is_array(STATELESS_ROUTES) ? STATELESS_ROUTES : [];
+$session_module = strtolower(explode('?', SEGMENTS[1] ?? DEFAULT_MODULE)[0]);
+$session_route = $session_module . '/' . strtolower(explode('?', SEGMENTS[2] ?? DEFAULT_METHOD)[0]);
+$is_asset = strpos(ASSUMED_URL, '/vendor/') !== false || strpos(ASSUMED_URL, MODULE_ASSETS_TRIGGER) !== false;
+$is_off = $is_asset || in_array($session_module, $sessions_off, true) || in_array($session_route, $sessions_off, true);
+if ($is_off === false) {
+    session_start();
+}
+```
+
+with `define('STATELESS_ROUTES', ['chirps']);` in `config/config.php`. D is that code with the route list left empty. E is C with `engine/ignition.php` trimmed further: the `flashdata_helper.php`, `form_helper.php` and `string_helper.php` requires and the interceptor block are removed. C + preload also sets `opcache.preload` to a file that calls `opcache_compile_file()` on `engine/*.php`, `engine/tg_helpers/*.php` and `modules/chirps/*.php` (`linux/host/preload/`).
+
+### PHP-FPM
+
+The main FPM ini is PHP 8.6's stock file with the lines in `linux/host/php/php-extras.ini` appended: OPcache on with `validate_timestamps=0`, JIT off, assertions off, `expose_php=Off`, and `session.save_path=/dev/shm/bench-sessions`.
+
+`linux/host/php/fpm-bench.conf` defines pools `bench-on` and `bench-off`: both static with 16 children, `pm.max_requests = 0`, `clear_env = yes`, `listen.backlog = 1024`, and per-pool `php_admin_value` lines repeating the OPcache, assertion and session settings. The Phalcon pool is a separate FPM master with its own pool file and its own copy of the ini that adds `extension=/home/simon/bench/phalcon/phalcon.so`. The preload ladder uses two more masters with their own pool files and ini copies that add `opcache.preload` and `opcache.preload_user=www-data`.
+
+Because `validate_timestamps=0`, a code change needs an FPM restart: `sudo systemctl restart php8.6-fpm` for the main pools, and kill plus re-run the extra masters (`php-fpm8.6 --fpm-config <conf> -c <ini>`) for Phalcon and the ladder.
+
+### nginx, Apache and FrankenPHP
+
+- **nginx** is started with `nginx -c /home/simon/bench/nginx/nginx.conf`; `linux/host/nginx/nginx.conf` is the complete file, one server block per arm, plus the two Laravel PHP blocks (8207 nginx, and 8220 for the preload arm). Section 8 shows the server block for a Trongate arm.
+- **Apache** runs the nine bench vhosts in `linux/host/apache/bench.conf` (symlinked into `sites-enabled`), with `mod_proxy_fcgi` handling PHP: `KeepAlive On`, `MaxKeepAliveRequests 0`, `KeepAliveTimeout 5`, `CustomLog /dev/null`, and each vhost's `DocumentRoot` set to the arm's `public` directory with `FallbackResource /index.php` and `SetHandler "proxy:unix:/run/php/<pool>.sock|fcgi://localhost"`.
+- **FrankenPHP** has one Caddyfile per arm in `linux/host/caddy/`, each `admin off`, `auto_https off`, `frankenphp { num_threads 16 }` and `php_server` on the arm's document root. Start them with `PHPRC=/home/simon/bench/php/frankenphp.ini XDG_DATA_HOME=/home/simon/bench/frankenphp-data frankenphp run --config Caddyfile-<port>`; `linux/host/php/frankenphp.ini` is the PHPRC file (OPcache as above plus `memory_limit=128M`, `session.gc_probability=0`, `session.gc_maxlifetime=14400`). The preload instance (8110) uses `frankenphp-ladder.ini`, which adds `opcache.preload`.
+- **Sessions** from every PHP arm go to `/dev/shm/bench-sessions`, and each run starts by deleting `sess_*` files in there so one arm's sessions never leak into the next.
+
+### The night FrankenPHP fell over
+
+Worth keeping because it is the kind of thing that makes a rig lie. On the first pass, two FrankenPHP capacity cells and one ramp collapsed: the stock sessions build dropped to a few dozen requests per second with over half a million failed requests. It looked like a framework ceiling. The batch scripts cleared sessions with `rm -f /dev/shm/bench-sessions/sess_*`, which silently does nothing once the directory holds enough files ("Argument list too long"), so millions of session files accumulated in `/dev/shm`. Debian's PHP-FPM ships `session.gc_probability=0` and leaves cleaning to a cron job, but FrankenPHP's embedded PHP keeps the production default of 1 in 100, so every hundredth session start walked millions of files while it held its worker. One sequential request to the collapsed arm took 19.5 seconds; through another instance the same request never passed 16 ms.
+
+Emptying the directory, setting `session.gc_probability=0` in the FrankenPHP ini and switching the cleanup to `find /dev/shm/bench-sessions -maxdepth 1 -type f -delete` fixed all three cells. The collapsed rows are still in `linux/results.jsonl`; the clean re-runs sit beside them, tagged `-capclean` and `-rampclean` (`redo_runs.sh`), and the tables use the re-runs.
+
+### The run order and the commands
+
+Every run went through a shell script in `linux/host/run/`, which loops over the arms and appends one JSON line per run. Each invokes `bench.py` as the unprivileged user, because the sampler reads `/proc`:
+
+```sh
+sudo -u simon -H env K6=/usr/local/bin/k6 python3 bench.py --name a-ng \
+  --base http://127.0.0.1:8200 --profile steady --script benchmark.js \
+  --pids "name:nginx|cmdline:pool bench-on"
+```
+
+The `--pids` selectors are what the sampler and the capacity and squeeze tooling use: `name:apache2|cmdline:pool bench-on` sums every Apache process plus the FPM pool's children whose command line names the pool; FrankenPHP instances are matched by `cmdline:Caddyfile-8101`. Some batches run in the background and drop a `*.done` file when finished; `matrix_runs.sh` waits for `preload-ladder.done` and `ramp_after_capacity.sh` waits for `capacity.done`. The batches:
+
+1. `matrix_runs.sh`: steady, 50 rps for five minutes, 20 cells (A to G on each server that supports them).
+2. `preload_runs.sh`: steady on C and C + preload across the three servers (3 preload cells).
+3. `laravel_runs.sh`: steady and then the 1 to 2,000 ramp on the five Laravel arms; `laravel_apache_steady2.sh` is a steady re-run of `laravel-php-apache` after its first run looked off.
+4. `capacity_runs.sh`: the `capacity` profile, 50 to 1,000 rps over ten minutes, on the 20 cells and the three preload cells. `analyse_cap.py` reads a trace and prints the per-window shape behind the "knee" numbers in the write-up.
+5. `ramp_after_capacity.sh`: the 1 to 2,000 ramp for A on the three servers.
+6. `redo_runs.sh`: the clean capacity re-runs for `a-fp` and `d-fp` and the clean ramp for `a-fp` (see above).
+7. `ladder3.py`: the squeeze ladder that produced `linux/squeeze.jsonl`.
+8. `squeeze3.sh` is an earlier, superseded partial pass with `ladder2.py`; its rows were the validation run for the ladder and are not in `linux/squeeze.jsonl`.
+
+Every batch samples the package temperature every 15 seconds (`sensors | grep "Package id 0"`), written to `logs/*-temps.txt`. The flat-hold ladder also records the maximum temperature per rung.
+
+### The squeeze ladder, precisely
+
+`squeeze.js` holds one offered rate for 45 seconds with `constant-arrival-rate`, `preAllocatedVUs` 25 and `maxVUs` 4000, no JSON trace, and leaves the measurement to k6's `--summary-export`. For each arm, `ladder3.py` walks rungs up from 1,500 until one is not clean, then bisects the gap down in steps of 125 rps. A rung is clean when `http_req_failed`, counted as passes of the check, is zero and `dropped_iterations` is at most `max(2, int(0.001 * rate * secs))`. It appends one JSON line per rung and skips rungs already present, so it can be resumed after an interruption. Its defaults are `--rungs 1500,2000,2500,3000,3500,4000,4500`, `--secs 45`, `--refine 125`, output `logs/squeeze2-results.jsonl` (copied to `linux/squeeze.jsonl`). The arms it covers are the ten listed in `ARMS` at the top of the file.
+
+The first lean pass (`quick.js`, 600 preallocated VUs) put every Apache arm at about 2% failures at five seconds, because Apache closes idle keep-alive connections after `KeepAliveTimeout 5` and the idle preallocated VUs were sitting on those sockets. `squeeze.js` with 25 preallocated VUs removed the failures; those Apache rungs were re-run and are the ones in the table.
 
 ## 9. Running a benchmark
 
